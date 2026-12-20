@@ -82,3 +82,57 @@ erDiagram
 npm run migrate:up
 npm run migrate:down
 ```
+
+---
+
+## Query Indexes & Performance Analysis
+
+Managed in `migrations/1700000000001_create_users.js`, `migrations/1700000000002_create_events.js`, and `migrations/1700000000004_add_query_indexes.js`. Redundant single-column indexes on `bookings(customer_id)` and `bookings(event_id)` were replaced by composite indexes.
+
+### 1. Case-Insensitive User Email Lookup (`users_email_lower_idx`)
+- **Definition:** `CREATE UNIQUE INDEX users_email_lower_idx ON users (LOWER(email));`
+- **Target Query:** `SELECT id, role, password_hash FROM users WHERE LOWER(email) = LOWER($1)`
+- **Column Order:** Single expression `LOWER(email)`.
+- **Expected Benefit:** Enforces case-insensitive uniqueness and enables direct `Index Scan` during login/registration.
+- **Write Overhead:** Minimal; one B-tree update per `INSERT` or `email` `UPDATE`.
+
+### 2. Organizer Event Listing (`events_organizer_id_index`)
+- **Definition:** `CREATE INDEX events_organizer_id_index ON events (organizer_id);`
+- **Target Query:** `SELECT id, title, status, starts_at FROM events WHERE organizer_id = $1`
+- **Column Order:** Single column `organizer_id`.
+- **Expected Benefit:** Avoids sequential scans when an organizer lists their events.
+- **Write Overhead:** Low; updated only when events are created or `organizer_id` changes.
+
+### 3. Published Event Browsing Ordered by Start Time (`events_status_starts_at_idx`)
+- **Definition:** `CREATE INDEX events_status_starts_at_idx ON events (status, starts_at);`
+- **Target Query:** `SELECT id, title, venue, starts_at, available_tickets FROM events WHERE status = 'PUBLISHED' ORDER BY starts_at ASC LIMIT 20`
+- **Column Order:** `(status, starts_at)` — equality predicate (`status = 'PUBLISHED'`) first, followed by sort/range column (`starts_at`).
+- **Expected Benefit:** Allows an `Index Scan` to filter published events and return them already ordered by `starts_at` without an extra sort step.
+- **Write Overhead:** Low-to-moderate; updated on event `INSERT` and when `status` or `starts_at` changes.
+
+### 4. Customer Booking History (`bookings_customer_id_created_at_idx`)
+- **Definition:** `CREATE INDEX bookings_customer_id_created_at_idx ON bookings (customer_id, created_at DESC);` (replaces `bookings_customer_id_index`).
+- **Target Query:** `SELECT id, event_id, quantity, status, created_at FROM bookings WHERE customer_id = $1 ORDER BY created_at DESC LIMIT 20`
+- **Column Order:** `(customer_id, created_at DESC)` — equality filter on `customer_id` first, then `created_at DESC` for recent-first ordering.
+- **Expected Benefit:** Serves both `WHERE customer_id = $1` and `ORDER BY created_at DESC` from one index without keeping a redundant single-column `customer_id` index.
+- **Write Overhead:** One B-tree entry per booking `INSERT`.
+
+### 5 & 6. Event-Specific Booking Retrieval & Notification Recipient Lookup (`bookings_event_id_status_idx`)
+- **Definition:** `CREATE INDEX bookings_event_id_status_idx ON bookings (event_id, status);` (replaces `bookings_event_id_index`).
+- **Target Queries:**
+  - `SELECT id, customer_id, quantity, status FROM bookings WHERE event_id = $1`
+  - `SELECT u.email, b.id AS booking_id FROM bookings b JOIN users u ON u.id = b.customer_id WHERE b.event_id = $1 AND b.status = 'CONFIRMED'`
+- **Column Order:** `(event_id, status)` — `event_id` first so the index serves both event-only lookups and `(event_id, status)` notification queries.
+- **Expected Benefit:** Supports both access patterns with a single index, avoiding redundant indexes.
+- **Write Overhead:** Updated on booking `INSERT` and `status` `UPDATE` (e.g., cancellation).
+
+### `EXPLAIN (ANALYZE, BUFFERS)` Findings (Local `eventra_db`, Empty Tables)
+Executed against the local PostgreSQL 19 instance after running `1700000000004_add_query_indexes`:
+- **Query 1 (`users_email_lower_idx`):** `Index Scan using users_email_lower_idx on users` (`Execution Time: 0.401 ms`, `Buffers: shared hit=1`).
+- **Query 2 (`events_organizer_id_index`):** `Index Scan using events_organizer_id_index on events` (`Execution Time: 0.020 ms`, `Buffers: shared hit=1`).
+- **Query 3 (`events_status_starts_at_idx`):** `Limit -> Index Scan using events_status_starts_at_idx on events` (`Execution Time: 0.222 ms`, `Buffers: shared hit=2`).
+- **Query 4 (`bookings_customer_id_created_at_idx`):** `Bitmap Index Scan on bookings_customer_id_created_at_idx` + `Bitmap Heap Scan` + `Sort` (`Execution Time: 0.184 ms`, `Buffers: shared hit=5`).
+- **Query 5 (`bookings_event_id_status_idx`):** `Bitmap Index Scan on bookings_event_id_status_idx` + `Bitmap Heap Scan` (`Execution Time: 0.043 ms`, `Buffers: shared hit=2`).
+- **Query 6 (`bookings_event_id_status_idx`):** `Nested Loop -> Index Scan using bookings_event_id_status_idx on bookings b` (`Execution Time: 0.030 ms`, `Buffers: shared hit=2`).
+
+*Note: These plans were observed on empty tables; actual latency and scan choices (e.g., `Index Scan` vs. `Bitmap Index Scan`) should be re-verified under realistic row counts during performance testing.*

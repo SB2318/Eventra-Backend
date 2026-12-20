@@ -124,6 +124,19 @@ export async function createBookingWithLock(
 
     const booking = mapBookingRow(bookingRes.rows[0]!);
 
+    await client.query(
+      `INSERT INTO outbox_events (event_type, payload)
+       VALUES ('BOOKING_CONFIRMED', $1)`,
+      [
+        JSON.stringify({
+          bookingId: booking.id,
+          customerId: booking.customerId,
+          eventId: booking.eventId,
+          quantity: booking.quantity,
+        }),
+      ]
+    );
+
     if (idempotencyRecordId) {
       await client.query(
         `UPDATE idempotency_keys

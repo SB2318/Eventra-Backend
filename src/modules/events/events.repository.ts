@@ -230,8 +230,16 @@ export async function updateEventWithLock(
       ]
     );
 
+    const updatedEvent = mapEventRow(updatedRes.rows[0]!);
+
+    await client.query(
+      `INSERT INTO outbox_events (event_type, payload)
+       VALUES ('EVENT_UPDATED', $1)`,
+      [JSON.stringify({ eventId: updatedEvent.id, type: 'EVENT_UPDATED' })]
+    );
+
     await client.query('COMMIT');
-    return mapEventRow(updatedRes.rows[0]!);
+    return updatedEvent;
   } catch (err) {
     await client.query('ROLLBACK');
     throw err;

@@ -3,6 +3,8 @@ import cors from 'cors';
 import express, { Express, NextFunction, Request, Response, Router } from 'express';
 import helmet from 'helmet';
 import { Env, parseEnv } from './config/env.js';
+import { AppError } from './errors/AppError.js';
+import { createErrorHandler } from './middleware/errorHandler.js';
 
 declare module 'express-serve-static-core' {
   interface Request {
@@ -59,13 +61,12 @@ export function createApp(env: Env = parseEnv(process.env)): Express {
   app.use('/api/v1', apiV1);
 
   // 404 handler
-  app.use((req: Request, res: Response) => {
-    res.status(404).json({
-      error: 'Not Found',
-      message: `Route ${req.method} ${req.originalUrl} not found`,
-      requestId: req.requestId,
-    });
+  app.use((req: Request, _res: Response, next: NextFunction) => {
+    next(new AppError(404, 'NOT_FOUND', `Route ${req.method} ${req.originalUrl} not found`));
   });
+
+  // Centralized error handler
+  app.use(createErrorHandler(env));
 
   return app;
 }

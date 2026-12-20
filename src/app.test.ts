@@ -47,8 +47,10 @@ describe('Express app initialization', () => {
     });
     assert.equal(res.status, 404);
     assert.equal(res.headers.get('x-request-id'), 'req-123');
-    const body = (await res.json()) as { error: string; requestId: string };
-    assert.equal(body.error, 'Not Found');
-    assert.equal(body.requestId, 'req-123');
+    const body = (await res.json()) as {
+      error: { code: string; message: string; requestId: string };
+    };
+    assert.equal(body.error.code, 'NOT_FOUND');
+    assert.equal(body.error.requestId, 'req-123');
   });
 });

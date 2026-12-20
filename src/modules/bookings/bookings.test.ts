@@ -241,4 +241,62 @@ describe('Bookings module integration', () => {
       await pool.query('DELETE FROM events WHERE id = $1', [flashEventId]);
     }
   });
+
+  it('enforces persistent idempotency for retries, payload mismatches, and concurrent duplicates', async () => {
+    const key = `idem-${Date.now()}`;
+
+    // 1. Concurrent identical requests with the same Idempotency-Key
+    const [r1, r2] = await Promise.all([
+      fetch(`${baseUrl}/api/v1/events/${publishedEventId}/bookings`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${cust1Token}`,
+          'Idempotency-Key': key,
+        },
+        body: JSON.stringify({ quantity: 2 }),
+      }),
+      fetch(`${baseUrl}/api/v1/events/${publishedEventId}/bookings`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${cust1Token}`,
+          'Idempotency-Key': key,
+        },
+        body: JSON.stringify({ quantity: 2 }),
+      }),
+    ]);
+
+    assert.equal(r1.status, 201);
+    assert.equal(r2.status, 201);
+    const b1 = ((await r1.json()) as { booking: { id: string } }).booking;
+    const b2 = ((await r2.json()) as { booking: { id: string } }).booking;
+    assert.equal(b1.id, b2.id);
+
+    // 2. Sequential retry with same key & payload returns same booking without extra deduction
+    const r3 = await fetch(`${baseUrl}/api/v1/events/${publishedEventId}/bookings`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${cust1Token}`,
+        'Idempotency-Key': key,
+      },
+      body: JSON.stringify({ quantity: 2 }),
+    });
+    assert.equal(r3.status, 201);
+    const b3 = ((await r3.json()) as { booking: { id: string } }).booking;
+    assert.equal(b3.id, b1.id);
+
+    // 3. Reusing the same key with a different payload returns 409 CONFLICT
+    const mismatch = await fetch(`${baseUrl}/api/v1/events/${publishedEventId}/bookings`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${cust1Token}`,
+        'Idempotency-Key': key,
+      },
+      body: JSON.stringify({ quantity: 4 }),
+    });
+    assert.equal(mismatch.status, 409);
+  });
 });

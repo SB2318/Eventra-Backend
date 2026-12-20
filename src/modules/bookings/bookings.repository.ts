@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { pool } from '../../config/database.js';
 import { AppError } from '../../errors/AppError.js';
 import { ListBookingsQuery } from './bookings.schemas.js';
@@ -23,14 +24,69 @@ function mapBookingRow(row: BookingRow): BookingRecord {
   };
 }
 
+export interface IdempotentBookingResult {
+  booking: BookingRecord;
+  replayed: boolean;
+}
+
+function hashBookingRequest(eventId: string, quantity: number): string {
+  return createHash('sha256')
+    .update(JSON.stringify({ eventId, quantity }))
+    .digest('hex');
+}
+
 export async function createBookingWithLock(
   customerId: string,
   eventId: string,
-  quantity: number
-): Promise<BookingRecord> {
+  quantity: number,
+  idempotencyKey?: string
+): Promise<IdempotentBookingResult> {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+
+    let idempotencyRecordId: string | undefined;
+    const endpoint = 'POST /api/v1/events/:id/bookings';
+    const requestHash = idempotencyKey ? hashBookingRequest(eventId, quantity) : undefined;
+
+    if (idempotencyKey && requestHash) {
+      const insertKeyRes = await client.query<{ id: string }>(
+        `INSERT INTO idempotency_keys (user_id, endpoint, idempotency_key, request_hash, status)
+         VALUES ($1, $2, $3, $4, 'IN_PROGRESS')
+         ON CONFLICT (user_id, endpoint, idempotency_key) DO NOTHING
+         RETURNING id`,
+        [customerId, endpoint, idempotencyKey, requestHash]
+      );
+
+      if (insertKeyRes.rowCount === 0) {
+        const existingRes = await client.query<{
+          request_hash: string;
+          status: 'IN_PROGRESS' | 'COMPLETED';
+          response_body: { booking: BookingRecord } | null;
+        }>(
+          `SELECT request_hash, status, response_body
+           FROM idempotency_keys
+           WHERE user_id = $1 AND endpoint = $2 AND idempotency_key = $3
+           FOR UPDATE`,
+          [customerId, endpoint, idempotencyKey]
+        );
+
+        const existing = existingRes.rows[0];
+        if (!existing) {
+          throw new AppError(409, 'CONFLICT', 'Idempotency key conflict');
+        }
+        if (existing.request_hash !== requestHash) {
+          throw new AppError(409, 'CONFLICT', 'Idempotency-Key reused with different request payload');
+        }
+        if (existing.status === 'COMPLETED' && existing.response_body) {
+          await client.query('ROLLBACK');
+          return { booking: existing.response_body.booking, replayed: true };
+        }
+        throw new AppError(409, 'CONFLICT', 'Request with this Idempotency-Key is already in progress');
+      }
+
+      idempotencyRecordId = insertKeyRes.rows[0]!.id;
+    }
 
     // Atomic conditional UPDATE acquires a row-level lock on the event row
     // and only decrements if the event is PUBLISHED and has enough tickets.
@@ -66,8 +122,21 @@ export async function createBookingWithLock(
       [eventId, customerId, quantity]
     );
 
+    const booking = mapBookingRow(bookingRes.rows[0]!);
+
+    if (idempotencyRecordId) {
+      await client.query(
+        `UPDATE idempotency_keys
+         SET status = 'COMPLETED',
+             response_status = 201,
+             response_body = $1
+         WHERE id = $2`,
+        [JSON.stringify({ booking }), idempotencyRecordId]
+      );
+    }
+
     await client.query('COMMIT');
-    return mapBookingRow(bookingRes.rows[0]!);
+    return { booking, replayed: false };
   } catch (err) {
     await client.query('ROLLBACK');
     throw err;

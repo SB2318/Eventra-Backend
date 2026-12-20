@@ -22,3 +22,13 @@ The production booking path (`createBookingWithLock` in `src/modules/bookings/bo
 
 ## Isolated Baseline Benchmark Fixture
 `src/modules/bookings/bookings.baseline.benchmark.ts` contains `naiveReadCheckWriteBooking` (without row locking) for benchmarking only and is **never** exposed in production routes.
+
+## Persistent Idempotency (`Idempotency-Key`)
+`POST /api/v1/events/:id/bookings` accepts an `Idempotency-Key` header, persisted in `idempotency_keys` (`migrations/1700000000005_create_idempotency_keys.js`):
+- **Scoping:** Unique constraint on `(user_id, endpoint, idempotency_key)` prevents cross-user or cross-endpoint collisions.
+- **Transactional Consistency:** The idempotency record (`IN_PROGRESS` → `COMPLETED`), inventory decrement, and booking insertion all execute inside the same PostgreSQL transaction.
+- **Concurrent & Retry Handling:**
+  - `INSERT ... ON CONFLICT DO NOTHING` claims the key; if another transaction already holds it, `SELECT ... FOR UPDATE` waits for the first transaction to commit or roll back.
+  - Identical retries (`request_hash` matches and `status = 'COMPLETED'`) replay the stored `201` booking response without creating a duplicate booking.
+  - Reusing a key with a different payload (`request_hash` mismatch) returns `409 CONFLICT`.
+- **Expiration Policy & Limitations:** Keys default to `expires_at = NOW() + interval '24 hours'`. Expired rows should be purged periodically by a background cleanup job; until then, keys remain enforced by the unique constraint.

@@ -7,12 +7,14 @@ import {
 } from './bookings.service.js';
 
 export async function createBookingController(req: Request, res: Response): Promise<void> {
-  const booking = await createBooking(
+  const idempotencyKey = req.header('idempotency-key')?.trim() || undefined;
+  const result = await createBooking(
     req.user!.id,
     req.params.id as string,
-    req.body.quantity
+    req.body.quantity,
+    idempotencyKey
   );
-  res.status(201).json({ booking });
+  res.status(201).json({ booking: result.booking });
 }
 
 export async function listCustomerBookingsController(req: Request, res: Response): Promise<void> {

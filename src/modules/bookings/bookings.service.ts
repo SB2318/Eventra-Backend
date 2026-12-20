@@ -3,6 +3,7 @@ import {
   createBookingWithLock,
   findBookingById,
   findCustomerBookings,
+  IdempotentBookingResult,
 } from './bookings.repository.js';
 import { ListBookingsQuery } from './bookings.schemas.js';
 import { BookingRecord, PaginatedBookings } from './bookings.types.js';
@@ -10,9 +11,10 @@ import { BookingRecord, PaginatedBookings } from './bookings.types.js';
 export function createBooking(
   customerId: string,
   eventId: string,
-  quantity: number
-): Promise<BookingRecord> {
-  return createBookingWithLock(customerId, eventId, quantity);
+  quantity: number,
+  idempotencyKey?: string
+): Promise<IdempotentBookingResult> {
+  return createBookingWithLock(customerId, eventId, quantity, idempotencyKey);
 }
 
 export function listCustomerBookings(

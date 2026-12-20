@@ -1,3 +1,4 @@
+import 'dotenv/config';
 import http from 'node:http';
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';

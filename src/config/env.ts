@@ -24,6 +24,13 @@ const envSchema = z.object({
       'DATABASE_URL must be a valid PostgreSQL connection URI'
     ),
 
+  // Authentication (JWT)
+  JWT_SECRET: z
+    .string()
+    .min(16, 'JWT_SECRET must be at least 16 characters')
+    .default('dev_only_jwt_secret_change_in_production'),
+  JWT_EXPIRES_IN: z.string().min(1).default('15m'),
+
   // Future modules: Redis & Email (optional placeholders for now)
   REDIS_URL: z.string().optional(),
   RESEND_API_KEY: z.string().optional(),

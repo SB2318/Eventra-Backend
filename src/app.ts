@@ -5,6 +5,7 @@ import helmet from 'helmet';
 import { Env, parseEnv } from './config/env.js';
 import { AppError } from './errors/AppError.js';
 import { createErrorHandler } from './middleware/errorHandler.js';
+import { createAuthRouter } from './modules/auth/auth.routes.js';
 
 declare module 'express-serve-static-core' {
   interface Request {
@@ -57,6 +58,8 @@ export function createApp(env: Env = parseEnv(process.env)): Express {
       status: 'ok',
     });
   });
+
+  apiV1.use('/auth', createAuthRouter(env));
 
   app.use('/api/v1', apiV1);
 

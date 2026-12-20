@@ -1,4 +1,5 @@
 import { AppError } from '../../errors/AppError.js';
+import { metrics } from '../../observability/metrics.js';
 import {
   cancelBookingWithLock,
   createBookingWithLock,
@@ -9,13 +10,20 @@ import {
 import { ListBookingsQuery } from './bookings.schemas.js';
 import { BookingRecord, PaginatedBookings } from './bookings.types.js';
 
-export function createBooking(
+export async function createBooking(
   customerId: string,
   eventId: string,
   quantity: number,
   idempotencyKey?: string
 ): Promise<IdempotentBookingResult> {
-  return createBookingWithLock(customerId, eventId, quantity, idempotencyKey);
+  try {
+    const result = await createBookingWithLock(customerId, eventId, quantity, idempotencyKey);
+    metrics.recordBookingSuccess();
+    return result;
+  } catch (err) {
+    metrics.recordBookingFailure();
+    throw err;
+  }
 }
 
 export function listCustomerBookings(

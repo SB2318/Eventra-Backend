@@ -1,6 +1,7 @@
 import { NextFunction, Request, Response } from 'express';
 import { ZodError } from 'zod';
 import { Env } from '../config/env.js';
+import { createLogger } from '../config/logger.js';
 import { AppError, ErrorCode } from '../errors/AppError.js';
 
 interface PgErrorLike {
@@ -13,6 +14,7 @@ function isPgError(err: unknown): err is PgErrorLike {
 }
 
 export function createErrorHandler(env: Env) {
+  const logger = createLogger(env);
   return (err: unknown, req: Request, res: Response, _next: NextFunction): void => {
     const requestId = req.requestId;
 
@@ -51,7 +53,9 @@ export function createErrorHandler(env: Env) {
     }
 
     if (statusCode >= 500) {
-      console.error(`[${requestId ?? '-'}] Unhandled error:`, err);
+      logger.error({ requestId, code, err }, 'Unhandled application error');
+    } else {
+      logger.warn({ requestId, code, statusCode }, message);
     }
 
     const errorPayload: Record<string, unknown> = {

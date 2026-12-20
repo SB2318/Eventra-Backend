@@ -8,6 +8,7 @@
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-4169E1?style=flat-square&logo=postgresql&logoColor=white)
 ![Redis](https://img.shields.io/badge/Redis-DC382D?style=flat-square&logo=redis&logoColor=white)
 ![BullMQ](https://img.shields.io/badge/BullMQ-FF6B35?style=flat-square)
+[![CI](https://github.com/SB2318/Eventra-Backend/actions/workflows/ci.yml/badge.svg)](https://github.com/SB2318/Eventra-Backend/actions/workflows/ci.yml)
 ![License](https://img.shields.io/badge/License-MIT-blue?style=flat-square)
 
 > **Project status: Work in Progress**
@@ -664,3 +665,17 @@ The goal is to understand, implement and verify the engineering decisions behind
 ---
 
 **Eventra — Engineering reliability beyond CRUD.**
+
+---
+
+## Local CI Verification
+
+Before pushing or opening a pull request, run the same checks as `.github/workflows/ci.yml`:
+
+```powershell
+npm ci
+npm run typecheck
+npm run build
+npm run migrate:up
+npm test
+```

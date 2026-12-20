@@ -1,6 +1,7 @@
 import { Request, Response, Router } from 'express';
 import { Env } from '../../config/env.js';
 import { asyncHandler } from '../../middleware/asyncHandler.js';
+import { createRateLimiter } from '../../middleware/rateLimit.js';
 import { validate } from '../../middleware/validate.js';
 import { authenticate, requireRole } from './auth.middleware.js';
 import { loginSchema, registerSchema } from './auth.schemas.js';
@@ -13,9 +14,21 @@ import {
 
 export function createAuthRouter(env: Env): Router {
   const router = Router();
+  const isTest = env.NODE_ENV === 'test';
+  const registerLimiter = createRateLimiter({
+    windowMs: 60 * 60 * 1000,
+    max: isTest ? 1000 : 10,
+    keyPrefix: 'auth-register',
+  });
+  const loginLimiter = createRateLimiter({
+    windowMs: 15 * 60 * 1000,
+    max: isTest ? 1000 : 10,
+    keyPrefix: 'auth-login',
+  });
 
   router.post(
     '/register',
+    registerLimiter,
     validate({ body: registerSchema }),
     asyncHandler(async (req: Request, res: Response) => {
       const user = await registerCustomer(req.body);
@@ -25,6 +38,7 @@ export function createAuthRouter(env: Env): Router {
 
   router.post(
     '/register/organizer',
+    registerLimiter,
     validate({ body: registerSchema }),
     asyncHandler(async (req: Request, res: Response) => {
       const user = await registerOrganizer(req.body);
@@ -34,6 +48,7 @@ export function createAuthRouter(env: Env): Router {
 
   router.post(
     '/login',
+    loginLimiter,
     validate({ body: loginSchema }),
     asyncHandler(async (req: Request, res: Response) => {
       const result = await loginUser(req.body, env);

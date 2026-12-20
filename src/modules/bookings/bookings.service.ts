@@ -1,5 +1,6 @@
 import { AppError } from '../../errors/AppError.js';
 import {
+  cancelBookingWithLock,
   createBookingWithLock,
   findBookingById,
   findCustomerBookings,
@@ -36,4 +37,11 @@ export async function getCustomerBookingById(
     throw new AppError(403, 'FORBIDDEN', 'You do not own this booking');
   }
   return booking;
+}
+
+export function cancelCustomerBooking(
+  bookingId: string,
+  customerId: string
+): Promise<BookingRecord> {
+  return cancelBookingWithLock(bookingId, customerId);
 }

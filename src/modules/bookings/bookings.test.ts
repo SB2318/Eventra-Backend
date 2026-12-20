@@ -299,4 +299,36 @@ describe('Bookings module integration', () => {
     });
     assert.equal(mismatch.status, 409);
   });
+
+  it('cancels a booking once under concurrency and reconciles inventory', async () => {
+    // Another customer cannot cancel cust1's booking
+    const forbiddenRes = await fetch(`${baseUrl}/api/v1/bookings/${bookingId}/cancel`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${cust2Token}` },
+    });
+    assert.equal(forbiddenRes.status, 403);
+
+    const beforeEv = (await (await fetch(`${baseUrl}/api/v1/events/${publishedEventId}`)).json()) as {
+      event: { availableTickets: number };
+    };
+
+    // Fire 5 concurrent cancellation requests for the same booking (quantity 3)
+    const cancelResponses = await Promise.all(
+      Array.from({ length: 5 }, () =>
+        fetch(`${baseUrl}/api/v1/bookings/${bookingId}/cancel`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${cust1Token}` },
+        })
+      )
+    );
+    const statuses = cancelResponses.map((r) => r.status);
+    assert.equal(statuses.filter((s) => s === 200).length, 1);
+    assert.equal(statuses.filter((s) => s === 409).length, 4);
+
+    // Inventory should be restored exactly once (+3)
+    const afterEv = (await (await fetch(`${baseUrl}/api/v1/events/${publishedEventId}`)).json()) as {
+      event: { availableTickets: number };
+    };
+    assert.equal(afterEv.event.availableTickets, beforeEv.event.availableTickets + 3);
+  });
 });

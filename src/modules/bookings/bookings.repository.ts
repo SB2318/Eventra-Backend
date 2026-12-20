@@ -187,3 +187,60 @@ export async function findBookingById(bookingId: string): Promise<BookingRecord 
   const row = result.rows[0];
   return row ? mapBookingRow(row) : null;
 }
+
+export async function cancelBookingWithLock(
+  bookingId: string,
+  customerId: string
+): Promise<BookingRecord> {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+
+    const bookingRes = await client.query<BookingRow>(
+      `SELECT id, event_id, customer_id, quantity, status, created_at
+       FROM bookings
+       WHERE id = $1
+       FOR UPDATE`,
+      [bookingId]
+    );
+
+    const existing = bookingRes.rows[0];
+    if (!existing) {
+      throw new AppError(404, 'NOT_FOUND', 'Booking not found');
+    }
+    if (existing.customer_id !== customerId) {
+      throw new AppError(403, 'FORBIDDEN', 'You do not own this booking');
+    }
+    if (existing.status !== 'CONFIRMED') {
+      throw new AppError(409, 'CONFLICT', 'Booking is already cancelled');
+    }
+
+    const updatedRes = await client.query<BookingRow>(
+      `UPDATE bookings
+       SET status = 'CANCELLED'
+       WHERE id = $1 AND status = 'CONFIRMED'
+       RETURNING id, event_id, customer_id, quantity, status, created_at`,
+      [bookingId]
+    );
+
+    if (updatedRes.rowCount === 0) {
+      throw new AppError(409, 'CONFLICT', 'Booking is already cancelled');
+    }
+
+    await client.query(
+      `UPDATE events
+       SET available_tickets = available_tickets + $1,
+           updated_at = NOW()
+       WHERE id = $2`,
+      [existing.quantity, existing.event_id]
+    );
+
+    await client.query('COMMIT');
+    return mapBookingRow(updatedRes.rows[0]!);
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
+}

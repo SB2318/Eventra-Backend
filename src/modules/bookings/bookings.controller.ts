@@ -1,6 +1,7 @@
 import { Request, Response } from 'express';
 import { ListBookingsQuery } from './bookings.schemas.js';
 import {
+  cancelCustomerBooking,
   createBooking,
   getCustomerBookingById,
   listCustomerBookings,
@@ -27,5 +28,10 @@ export async function listCustomerBookingsController(req: Request, res: Response
 
 export async function getCustomerBookingByIdController(req: Request, res: Response): Promise<void> {
   const booking = await getCustomerBookingById(req.params.id as string, req.user!.id);
+  res.status(200).json({ booking });
+}
+
+export async function cancelCustomerBookingController(req: Request, res: Response): Promise<void> {
+  const booking = await cancelCustomerBooking(req.params.id as string, req.user!.id);
   res.status(200).json({ booking });
 }

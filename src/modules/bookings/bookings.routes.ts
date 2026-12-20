@@ -5,6 +5,7 @@ import { validate } from '../../middleware/validate.js';
 import { uuidParamSchema } from '../../validation/common.js';
 import { authenticate, requireRole } from '../auth/auth.middleware.js';
 import {
+  cancelCustomerBookingController,
   createBookingController,
   getCustomerBookingByIdController,
   listCustomerBookingsController,
@@ -28,6 +29,14 @@ export function createBookingsRouter(env: Env): Router {
     requireRole('CUSTOMER'),
     validate({ params: uuidParamSchema }),
     asyncHandler(getCustomerBookingByIdController)
+  );
+
+  router.post(
+    '/:id/cancel',
+    authenticate(env),
+    requireRole('CUSTOMER'),
+    validate({ params: uuidParamSchema }),
+    asyncHandler(cancelCustomerBookingController)
   );
 
   return router;

@@ -32,3 +32,12 @@ The production booking path (`createBookingWithLock` in `src/modules/bookings/bo
   - Identical retries (`request_hash` matches and `status = 'COMPLETED'`) replay the stored `201` booking response without creating a duplicate booking.
   - Reusing a key with a different payload (`request_hash` mismatch) returns `409 CONFLICT`.
 - **Expiration Policy & Limitations:** Keys default to `expires_at = NOW() + interval '24 hours'`. Expired rows should be purged periodically by a background cleanup job; until then, keys remain enforced by the unique constraint.
+
+## Booking Cancellation (`POST /api/v1/bookings/:id/cancel`)
+- **Eligibility Rules:**
+  - Only the `CUSTOMER` who owns the booking may cancel it (`403 FORBIDDEN` otherwise).
+  - Only `CONFIRMED` bookings can be cancelled; cancelling an already `CANCELLED` booking returns `409 CONFLICT`.
+- **Transaction & Locking Strategy:**
+  - `cancelBookingWithLock` runs in a single PostgreSQL transaction using one checked-out client (`client.release()` in `finally`).
+  - `SELECT ... FROM bookings WHERE id = $1 FOR UPDATE` serializes concurrent cancellation requests on the same booking row.
+  - A conditional `UPDATE bookings SET status = 'CANCELLED' WHERE id = $1 AND status = 'CONFIRMED'` guarantees the booking transitions at most once, and `UPDATE events SET available_tickets = available_tickets + $1` restores tickets exactly once.

@@ -46,6 +46,8 @@ services:
     restart: unless-stopped
     env_file:
       - .env.production
+    ports:
+      - "127.0.0.1:9000:3000"
     depends_on:
       postgres:
         condition: service_healthy

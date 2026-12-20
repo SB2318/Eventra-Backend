@@ -17,7 +17,8 @@
 
 Eventra is a modular-monolith backend for event discovery and ticket booking, engineered to prevent overselling under concurrent load, guarantee reliable asynchronous notifications via a transactional outbox, and provide measurable performance and observability.
 
-- **Live Deployment URL:** Not deployed to a public host yet; verified locally on `http://127.0.0.1:<port>`.
+- **Live Backend API URL:** https://ultimatehealth.blog/eventra (Health Check: https://ultimatehealth.blog/eventra/health/ready)
+- **Live Frontend URL:** https://eventra-frontend-puce.vercel.app/
 
 ---
 

@@ -190,4 +190,55 @@ describe('Bookings module integration', () => {
     });
     assert.equal(otherRes.status, 403);
   });
+
+  it('prevents overselling under high concurrency with atomic conditional UPDATE', async () => {
+    const flashRes = await fetch(`${baseUrl}/api/v1/events`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${orgToken}` },
+      body: JSON.stringify({
+        title: 'Flash Sale Event',
+        description: 'Limited seats',
+        venue: 'Small Room',
+        startsAt: '2027-05-01T18:00:00Z',
+        endsAt: '2027-05-01T20:00:00Z',
+        totalCapacity: 5,
+        status: 'PUBLISHED',
+      }),
+    });
+    const flashEventId = ((await flashRes.json()) as { event: { id: string } }).event.id;
+
+    try {
+      const requests = Array.from({ length: 20 }, () =>
+        fetch(`${baseUrl}/api/v1/events/${flashEventId}/bookings`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${cust1Token}` },
+          body: JSON.stringify({ quantity: 1 }),
+        })
+      );
+
+      const responses = await Promise.all(requests);
+      const statuses = responses.map((r) => r.status);
+      const successes = statuses.filter((s) => s === 201).length;
+      const conflicts = statuses.filter((s) => s === 409).length;
+
+      assert.equal(successes, 5);
+      assert.equal(conflicts, 15);
+
+      const evRes = await fetch(`${baseUrl}/api/v1/events/${flashEventId}`);
+      const evBody = (await evRes.json()) as { event: { availableTickets: number; totalCapacity: number } };
+      assert.equal(evBody.event.availableTickets, 0);
+
+      const sumRes = await pool.query<{ total_qty: string; count: string }>(
+        `SELECT COALESCE(SUM(quantity), 0)::text AS total_qty, COUNT(*)::text AS count
+         FROM bookings
+         WHERE event_id = $1 AND status = 'CONFIRMED'`,
+        [flashEventId]
+      );
+      assert.equal(Number(sumRes.rows[0]?.count), 5);
+      assert.equal(Number(sumRes.rows[0]?.total_qty), evBody.event.totalCapacity - evBody.event.availableTickets);
+    } finally {
+      await pool.query('DELETE FROM bookings WHERE event_id = $1', [flashEventId]);
+      await pool.query('DELETE FROM events WHERE id = $1', [flashEventId]);
+    }
+  });
 });

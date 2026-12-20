@@ -32,36 +32,32 @@ export async function createBookingWithLock(
   try {
     await client.query('BEGIN');
 
-    const eventRes = await client.query<{
-      id: string;
-      status: string;
-      available_tickets: number;
-    }>(
-      `SELECT id, status, available_tickets
-       FROM events
-       WHERE id = $1
-       FOR UPDATE`,
-      [eventId]
-    );
-
-    const event = eventRes.rows[0];
-    if (!event) {
-      throw new AppError(404, 'NOT_FOUND', 'Event not found');
-    }
-    if (event.status !== 'PUBLISHED') {
-      throw new AppError(409, 'CONFLICT', 'Event is not open for booking');
-    }
-    if (event.available_tickets < quantity) {
-      throw new AppError(409, 'CONFLICT', 'Insufficient tickets available');
-    }
-
-    await client.query(
+    // Atomic conditional UPDATE acquires a row-level lock on the event row
+    // and only decrements if the event is PUBLISHED and has enough tickets.
+    const updateRes = await client.query<{ id: string }>(
       `UPDATE events
        SET available_tickets = available_tickets - $1,
            updated_at = NOW()
-       WHERE id = $2`,
+       WHERE id = $2
+         AND status = 'PUBLISHED'
+         AND available_tickets >= $1
+       RETURNING id`,
       [quantity, eventId]
     );
+
+    if (updateRes.rowCount === 0) {
+      const eventCheck = await client.query<{ status: string }>(
+        `SELECT status FROM events WHERE id = $1`,
+        [eventId]
+      );
+      if (eventCheck.rowCount === 0) {
+        throw new AppError(404, 'NOT_FOUND', 'Event not found');
+      }
+      if (eventCheck.rows[0]?.status !== 'PUBLISHED') {
+        throw new AppError(409, 'CONFLICT', 'Event is not open for booking');
+      }
+      throw new AppError(409, 'CONFLICT', 'Event is sold out or has insufficient tickets');
+    }
 
     const bookingRes = await client.query<BookingRow>(
       `INSERT INTO bookings (event_id, customer_id, quantity, status)

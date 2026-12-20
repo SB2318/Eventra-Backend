@@ -1,19 +1,20 @@
-import "dotenv/config";
-import express, { Request, Response } from "express";
+import 'dotenv/config';
+import express, { Request, Response } from 'express';
+import { parseEnv } from './config/env.js';
 
+const env = parseEnv(process.env);
 const app = express();
-const port = Number(process.env.PORT) || 3000;
 
 app.use(express.json());
 
-app.get("/health", (_req: Request, res: Response) => {
-  res.status(200).json({ status: "ok" });
+app.get('/health', (_req: Request, res: Response) => {
+  res.status(200).json({ status: 'ok', app: env.APP_NAME });
 });
 
 if (require.main === module) {
-  app.listen(port, () => {
-    console.log(`Server listening on port ${port}`);
+  app.listen(env.PORT, () => {
+    console.log(`${env.APP_NAME} listening on port ${env.PORT} (${env.NODE_ENV})`);
   });
 }
 
-export { app };
+export { app, env };

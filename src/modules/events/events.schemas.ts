@@ -33,5 +33,25 @@ export const listEventsQuerySchema = z
     }
   );
 
+export const updateEventBodySchema = z
+  .object({
+    title: z.string().trim().min(1).max(255).optional(),
+    description: z.string().trim().min(1).optional(),
+    venue: z.string().trim().min(1).max(255).optional(),
+    startsAt: z.coerce.date().optional(),
+    endsAt: z.coerce.date().optional(),
+    totalCapacity: z.coerce.number().int().positive('Total capacity must be positive').optional(),
+    status: z.enum(['DRAFT', 'PUBLISHED']).optional(),
+  })
+  .strict()
+  .refine((data) => Object.keys(data).length > 0, {
+    message: 'At least one field must be provided for update',
+  })
+  .refine((data) => !data.startsAt || !data.endsAt || data.endsAt > data.startsAt, {
+    message: 'endsAt must be after startsAt',
+    path: ['endsAt'],
+  });
+
 export type CreateEventInput = z.infer<typeof createEventBodySchema>;
+export type UpdateEventInput = z.infer<typeof updateEventBodySchema>;
 export type ListEventsQuery = z.infer<typeof listEventsQuerySchema>;

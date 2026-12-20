@@ -1,12 +1,14 @@
 import { AppError } from '../../errors/AppError.js';
 import { AuthenticatedUser } from '../auth/auth.middleware.js';
 import {
+  cancelEventWithLock,
   findEventById,
   findOrganizerEvents,
   findPublishedEvents,
   insertEvent,
+  updateEventWithLock,
 } from './events.repository.js';
-import { CreateEventInput, ListEventsQuery } from './events.schemas.js';
+import { CreateEventInput, ListEventsQuery, UpdateEventInput } from './events.schemas.js';
 import { EventRecord, PaginatedEvents } from './events.types.js';
 
 export function createEvent(
@@ -44,4 +46,19 @@ export async function getEventById(
   }
 
   return event;
+}
+
+export function updateEvent(
+  eventId: string,
+  organizerId: string,
+  input: UpdateEventInput
+): Promise<EventRecord> {
+  return updateEventWithLock(eventId, organizerId, input);
+}
+
+export function cancelEvent(
+  eventId: string,
+  organizerId: string
+): Promise<{ event: EventRecord; cancelledBookingsCount: number }> {
+  return cancelEventWithLock(eventId, organizerId);
 }

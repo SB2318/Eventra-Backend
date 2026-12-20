@@ -5,12 +5,18 @@ import { validate } from '../../middleware/validate.js';
 import { uuidParamSchema } from '../../validation/common.js';
 import { authenticate, requireRole } from '../auth/auth.middleware.js';
 import {
+  cancelEventController,
   createEventController,
   getEventByIdController,
   listOrganizerEventsController,
   listPublishedEventsController,
+  updateEventController,
 } from './events.controller.js';
-import { createEventBodySchema, listEventsQuerySchema } from './events.schemas.js';
+import {
+  createEventBodySchema,
+  listEventsQuerySchema,
+  updateEventBodySchema,
+} from './events.schemas.js';
 
 // Populates req.user when a Bearer token is present, without rejecting unauthenticated requests.
  
@@ -54,6 +60,22 @@ export function createEventsRouter(env: Env): Router {
     optionalAuthenticate(env),
     validate({ params: uuidParamSchema }),
     asyncHandler(getEventByIdController)
+  );
+
+  router.patch(
+    '/:id',
+    authenticate(env),
+    requireRole('ORGANIZER'),
+    validate({ params: uuidParamSchema, body: updateEventBodySchema }),
+    asyncHandler(updateEventController)
+  );
+
+  router.post(
+    '/:id/cancel',
+    authenticate(env),
+    requireRole('ORGANIZER'),
+    validate({ params: uuidParamSchema }),
+    asyncHandler(cancelEventController)
   );
 
   return router;

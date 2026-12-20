@@ -183,4 +183,102 @@ describe('Events module integration', () => {
     });
     assert.equal(draftOwnerRes.status, 200);
   });
+
+  it('prevents another organizer from updating or cancelling an event (403)', async () => {
+    const otherOrgEmail = `ev_org2_${Date.now()}@example.com`;
+    await fetch(`${baseUrl}/api/v1/auth/register/organizer`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Org 2', email: otherOrgEmail, password: 'Password123!' }),
+    });
+    const loginRes = await fetch(`${baseUrl}/api/v1/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: otherOrgEmail, password: 'Password123!' }),
+    });
+    const otherOrgToken = ((await loginRes.json()) as { accessToken: string }).accessToken;
+
+    try {
+      const patchRes = await fetch(`${baseUrl}/api/v1/events/${publishedEventId}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${otherOrgToken}`,
+        },
+        body: JSON.stringify({ title: 'Hijacked' }),
+      });
+      assert.equal(patchRes.status, 403);
+
+      const cancelRes = await fetch(`${baseUrl}/api/v1/events/${publishedEventId}/cancel`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${otherOrgToken}` },
+      });
+      assert.equal(cancelRes.status, 403);
+    } finally {
+      await pool.query('DELETE FROM users WHERE LOWER(email) = LOWER($1)', [otherOrgEmail]);
+    }
+  });
+
+  it('rejects invalid date ranges and capacity reductions below confirmed bookings', async () => {
+    const badDateRes = await fetch(`${baseUrl}/api/v1/events/${publishedEventId}`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${orgToken}`,
+      },
+      body: JSON.stringify({ endsAt: '2027-02-15T08:00:00Z' }),
+    });
+    assert.equal(badDateRes.status, 400);
+
+    // Simulate 50 confirmed tickets booked on publishedEventId
+    await pool.query(
+      'UPDATE events SET available_tickets = total_capacity - 50 WHERE id = $1',
+      [publishedEventId]
+    );
+
+    const tooLowCap = await fetch(`${baseUrl}/api/v1/events/${publishedEventId}`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${orgToken}`,
+      },
+      body: JSON.stringify({ totalCapacity: 40 }),
+    });
+    assert.equal(tooLowCap.status, 409);
+
+    const validCap = await fetch(`${baseUrl}/api/v1/events/${publishedEventId}`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${orgToken}`,
+      },
+      body: JSON.stringify({ totalCapacity: 100 }),
+    });
+    assert.equal(validCap.status, 200);
+    const updated = (await validCap.json()) as {
+      event: { totalCapacity: number; availableTickets: number };
+    };
+    assert.equal(updated.event.totalCapacity, 100);
+    assert.equal(updated.event.availableTickets, 50);
+  });
+
+  it('cancels an event transactionally and blocks further modifications', async () => {
+    const cancelRes = await fetch(`${baseUrl}/api/v1/events/${publishedEventId}/cancel`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${orgToken}` },
+    });
+    assert.equal(cancelRes.status, 200);
+    const cancelBody = (await cancelRes.json()) as { event: { status: string } };
+    assert.equal(cancelBody.event.status, 'CANCELLED');
+
+    const updateAfterCancel = await fetch(`${baseUrl}/api/v1/events/${publishedEventId}`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${orgToken}`,
+      },
+      body: JSON.stringify({ title: 'Should Fail' }),
+    });
+    assert.equal(updateAfterCancel.status, 409);
+  });
 });

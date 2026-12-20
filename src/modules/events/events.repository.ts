@@ -1,5 +1,6 @@
 import { pool } from '../../config/database.js';
-import { CreateEventInput, ListEventsQuery } from './events.schemas.js';
+import { AppError } from '../../errors/AppError.js';
+import { CreateEventInput, ListEventsQuery, UpdateEventInput } from './events.schemas.js';
 import { EventRecord, EventStatus, PaginatedEvents } from './events.types.js';
 
 interface EventRow {
@@ -152,4 +153,149 @@ export function findPublishedEvents(query: ListEventsQuery): Promise<PaginatedEv
     query,
     'starts_at ASC'
   );
+}
+
+export async function updateEventWithLock(
+  eventId: string,
+  organizerId: string,
+  input: UpdateEventInput
+): Promise<EventRecord> {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+
+    const existingRes = await client.query<EventRow>(
+      `SELECT id, organizer_id, title, description, venue,
+              starts_at, ends_at, total_capacity, available_tickets,
+              status, created_at, updated_at
+       FROM events
+       WHERE id = $1
+       FOR UPDATE`,
+      [eventId]
+    );
+
+    const existing = existingRes.rows[0];
+    if (!existing) {
+      throw new AppError(404, 'NOT_FOUND', 'Event not found');
+    }
+    if (existing.organizer_id !== organizerId) {
+      throw new AppError(403, 'FORBIDDEN', 'You do not own this event');
+    }
+    if (existing.status === 'CANCELLED') {
+      throw new AppError(409, 'CONFLICT', 'Cancelled events cannot be modified');
+    }
+
+    const nextStartsAt = input.startsAt ?? existing.starts_at;
+    const nextEndsAt = input.endsAt ?? existing.ends_at;
+    if (nextEndsAt <= nextStartsAt) {
+      throw new AppError(400, 'VALIDATION_ERROR', 'endsAt must be after startsAt');
+    }
+
+    const confirmedBooked = existing.total_capacity - existing.available_tickets;
+    const nextTotalCapacity = input.totalCapacity ?? existing.total_capacity;
+    if (nextTotalCapacity < confirmedBooked) {
+      throw new AppError(
+        409,
+        'CONFLICT',
+        `Cannot reduce capacity below confirmed bookings (${confirmedBooked})`
+      );
+    }
+    const nextAvailableTickets = nextTotalCapacity - confirmedBooked;
+
+    const updatedRes = await client.query<EventRow>(
+      `UPDATE events
+       SET title = $1,
+           description = $2,
+           venue = $3,
+           starts_at = $4,
+           ends_at = $5,
+           total_capacity = $6,
+           available_tickets = $7,
+           status = $8,
+           updated_at = NOW()
+       WHERE id = $9
+       RETURNING id, organizer_id, title, description, venue,
+                 starts_at, ends_at, total_capacity, available_tickets,
+                 status, created_at, updated_at`,
+      [
+        input.title ?? existing.title,
+        input.description ?? existing.description,
+        input.venue ?? existing.venue,
+        nextStartsAt,
+        nextEndsAt,
+        nextTotalCapacity,
+        nextAvailableTickets,
+        input.status ?? existing.status,
+        eventId,
+      ]
+    );
+
+    await client.query('COMMIT');
+    return mapEventRow(updatedRes.rows[0]!);
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+export async function cancelEventWithLock(
+  eventId: string,
+  organizerId: string
+): Promise<{ event: EventRecord; cancelledBookingsCount: number }> {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+
+    const existingRes = await client.query<EventRow>(
+      `SELECT id, organizer_id, title, description, venue,
+              starts_at, ends_at, total_capacity, available_tickets,
+              status, created_at, updated_at
+       FROM events
+       WHERE id = $1
+       FOR UPDATE`,
+      [eventId]
+    );
+
+    const existing = existingRes.rows[0];
+    if (!existing) {
+      throw new AppError(404, 'NOT_FOUND', 'Event not found');
+    }
+    if (existing.organizer_id !== organizerId) {
+      throw new AppError(403, 'FORBIDDEN', 'You do not own this event');
+    }
+    if (existing.status === 'CANCELLED') {
+      throw new AppError(409, 'CONFLICT', 'Event is already cancelled');
+    }
+
+    const updatedEventRes = await client.query<EventRow>(
+      `UPDATE events
+       SET status = 'CANCELLED',
+           updated_at = NOW()
+       WHERE id = $1
+       RETURNING id, organizer_id, title, description, venue,
+                 starts_at, ends_at, total_capacity, available_tickets,
+                 status, created_at, updated_at`,
+      [eventId]
+    );
+
+    const cancelledBookingsRes = await client.query(
+      `UPDATE bookings
+       SET status = 'CANCELLED'
+       WHERE event_id = $1 AND status = 'CONFIRMED'`,
+      [eventId]
+    );
+
+    await client.query('COMMIT');
+    return {
+      event: mapEventRow(updatedEventRes.rows[0]!),
+      cancelledBookingsCount: cancelledBookingsRes.rowCount ?? 0,
+    };
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
 }

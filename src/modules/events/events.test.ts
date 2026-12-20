@@ -154,6 +154,25 @@ describe('Events module integration', () => {
     };
     assert.equal(body.pagination.total, 2);
     assert.equal(body.items.length, 2);
+
+    const page2Res = await fetch(`${baseUrl}/api/v1/events/mine?page=2&limit=1`, {
+      headers: { Authorization: `Bearer ${orgToken}` },
+    });
+    assert.equal(page2Res.status, 200);
+    const page2Body = (await page2Res.json()) as {
+      items: Array<{ id: string }>;
+      pagination: { page: number; limit: number; total: number; totalPages: number };
+    };
+    assert.equal(page2Body.items.length, 1);
+    assert.equal(page2Body.pagination.page, 2);
+    assert.equal(page2Body.pagination.totalPages, 2);
+
+    const emptyPageRes = await fetch(`${baseUrl}/api/v1/events/mine?page=99&limit=10`, {
+      headers: { Authorization: `Bearer ${orgToken}` },
+    });
+    assert.equal(emptyPageRes.status, 200);
+    const emptyPageBody = (await emptyPageRes.json()) as { items: Array<{ id: string }> };
+    assert.equal(emptyPageBody.items.length, 0);
   });
 
   it('supports public published listing with search, date filtering, and pagination', async () => {

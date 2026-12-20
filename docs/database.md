@@ -136,3 +136,20 @@ Executed against the local PostgreSQL 19 instance after running `1700000000004_a
 - **Query 6 (`bookings_event_id_status_idx`):** `Nested Loop -> Index Scan using bookings_event_id_status_idx on bookings b` (`Execution Time: 0.030 ms`, `Buffers: shared hit=2`).
 
 *Note: These plans were observed on empty tables; actual latency and scan choices (e.g., `Index Scan` vs. `Bitmap Index Scan`) should be re-verified under realistic row counts during performance testing.*
+
+---
+
+## Event Browsing Query Plans & Pagination Analysis
+
+### `EXPLAIN ANALYZE` Results (Local `eventra_db`, Empty Tables)
+- **Published event listing:** `Limit -> Index Scan using events_status_starts_at_idx on events` (`Execution Time: 3.817 ms`).
+- **Date-range filtering:** `Limit -> Index Scan using events_status_starts_at_idx on events` with `Index Cond: ((status = 'PUBLISHED') AND (starts_at >= ...) AND (starts_at <= ...))` (`Execution Time: 0.368 ms`).
+- **Search (`ILIKE`):** `Limit -> Index Scan using events_status_starts_at_idx on events` with `Filter: ((title ~~* '%Summit%') OR (description ~~* '%Summit%') OR (venue ~~* '%Summit%'))` (`Execution Time: 0.045 ms`). Note: leading-wildcard `ILIKE` filters rows after the index scan; if search volume grows, a `pg_trgm` GIN index or full-text `tsvector` index should be considered.
+- **Organizer-specific listing:** `Limit -> Sort (created_at DESC) -> Index Scan using events_organizer_id_index` (`Execution Time: 0.721 ms`).
+
+### Offset Pagination Limitations vs. Cursor Pagination
+Eventra currently uses `LIMIT / OFFSET` pagination (`page`, `limit <= 100`), which is simple and supports arbitrary page jumps. However:
+1. **Linear scan cost:** `OFFSET N` still requires PostgreSQL to scan and discard `N` rows, degrading performance on deep pages.
+2. **Page drift:** Concurrent inserts or cancellations between page requests can cause duplicate or skipped items.
+
+**When to switch to cursor (keyset) pagination:** For infinite-scroll public event feeds or high-volume listings, keyset pagination using `(starts_at, id) > ($lastStartsAt, $lastId)` with `events_status_starts_at_idx` provides constant-time ($O(\log N)$) seeks and eliminates page drift.

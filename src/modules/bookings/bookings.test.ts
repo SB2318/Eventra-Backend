@@ -1,0 +1,193 @@
+import 'dotenv/config';
+import http from 'node:http';
+import { after, before, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { createApp } from '../../app.js';
+import { closeDatabasePool, pool } from '../../config/database.js';
+import { parseEnv } from '../../config/env.js';
+
+describe('Bookings module integration', () => {
+  let server: http.Server;
+  let baseUrl: string;
+  const orgEmail = `bk_org_${Date.now()}@example.com`;
+  const cust1Email = `bk_cust1_${Date.now()}@example.com`;
+  const cust2Email = `bk_cust2_${Date.now()}@example.com`;
+  let orgToken = '';
+  let cust1Token = '';
+  let cust2Token = '';
+  let publishedEventId = '';
+  let draftEventId = '';
+  let bookingId = '';
+
+  before(async () => {
+    const env = parseEnv({
+      NODE_ENV: 'test',
+      DATABASE_URL: process.env.DATABASE_URL,
+      JWT_SECRET: 'bookings_test_jwt_secret_16_chars',
+    });
+
+    const app = createApp(env);
+    server = http.createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+    const addr = server.address();
+    if (!addr || typeof addr === 'string') {
+      throw new Error('Failed to bind ephemeral port');
+    }
+    baseUrl = `http://127.0.0.1:${addr.port}`;
+
+    // Organizer
+    await fetch(`${baseUrl}/api/v1/auth/register/organizer`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Org', email: orgEmail, password: 'Password123!' }),
+    });
+    orgToken = (
+      (await (
+        await fetch(`${baseUrl}/api/v1/auth/login`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: orgEmail, password: 'Password123!' }),
+        })
+      ).json()) as { accessToken: string }
+    ).accessToken;
+
+    // Customer 1 & 2
+    for (const [email, assign] of [
+      [cust1Email, (t: string) => (cust1Token = t)],
+      [cust2Email, (t: string) => (cust2Token = t)],
+    ] as const) {
+      await fetch(`${baseUrl}/api/v1/auth/register`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: 'Cust', email, password: 'Password123!' }),
+      });
+      const loginData = (await (
+        await fetch(`${baseUrl}/api/v1/auth/login`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email, password: 'Password123!' }),
+        })
+      ).json()) as { accessToken: string };
+      assign(loginData.accessToken);
+    }
+
+    // Create published & draft events
+    const pubRes = await fetch(`${baseUrl}/api/v1/events`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${orgToken}` },
+      body: JSON.stringify({
+        title: 'Booking Test Concert',
+        description: 'Live music',
+        venue: 'Arena',
+        startsAt: '2027-04-01T18:00:00Z',
+        endsAt: '2027-04-01T21:00:00Z',
+        totalCapacity: 10,
+        status: 'PUBLISHED',
+      }),
+    });
+    publishedEventId = ((await pubRes.json()) as { event: { id: string } }).event.id;
+
+    const draftRes = await fetch(`${baseUrl}/api/v1/events`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${orgToken}` },
+      body: JSON.stringify({
+        title: 'Draft Event',
+        description: 'Not published',
+        venue: 'Arena',
+        startsAt: '2027-04-02T18:00:00Z',
+        endsAt: '2027-04-02T21:00:00Z',
+        totalCapacity: 10,
+        status: 'DRAFT',
+      }),
+    });
+    draftEventId = ((await draftRes.json()) as { event: { id: string } }).event.id;
+  });
+
+  after(async () => {
+    await pool.query(
+      'DELETE FROM bookings WHERE event_id IN ($1, $2)',
+      [publishedEventId, draftEventId]
+    );
+    await pool.query('DELETE FROM events WHERE id IN ($1, $2)', [publishedEventId, draftEventId]);
+    await pool.query(
+      'DELETE FROM users WHERE LOWER(email) IN (LOWER($1), LOWER($2), LOWER($3))',
+      [orgEmail, cust1Email, cust2Email]
+    );
+    await new Promise<void>((resolve, reject) => {
+      server.close((err) => (err ? reject(err) : resolve()));
+    });
+    await closeDatabasePool();
+  });
+
+  it('rejects organizer attempting to book tickets (403)', async () => {
+    const res = await fetch(`${baseUrl}/api/v1/events/${publishedEventId}/bookings`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${orgToken}` },
+      body: JSON.stringify({ quantity: 2 }),
+    });
+    assert.equal(res.status, 403);
+  });
+
+  it('rejects invalid event ID and non-positive quantity (400)', async () => {
+    const badUuid = await fetch(`${baseUrl}/api/v1/events/not-a-uuid/bookings`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${cust1Token}` },
+      body: JSON.stringify({ quantity: 1 }),
+    });
+    assert.equal(badUuid.status, 400);
+
+    const badQty = await fetch(`${baseUrl}/api/v1/events/${publishedEventId}/bookings`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${cust1Token}` },
+      body: JSON.stringify({ quantity: 0 }),
+    });
+    assert.equal(badQty.status, 400);
+  });
+
+  it('rejects booking on a DRAFT event (409)', async () => {
+    const res = await fetch(`${baseUrl}/api/v1/events/${draftEventId}/bookings`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${cust1Token}` },
+      body: JSON.stringify({ quantity: 1 }),
+    });
+    assert.equal(res.status, 409);
+  });
+
+  it('creates booking transactionally and decrements available_tickets', async () => {
+    const res = await fetch(`${baseUrl}/api/v1/events/${publishedEventId}/bookings`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${cust1Token}` },
+      body: JSON.stringify({ quantity: 3 }),
+    });
+    assert.equal(res.status, 201);
+    const body = (await res.json()) as {
+      booking: { id: string; quantity: number; status: string };
+    };
+    assert.equal(body.booking.quantity, 3);
+    assert.equal(body.booking.status, 'CONFIRMED');
+    bookingId = body.booking.id;
+
+    const eventRes = await fetch(`${baseUrl}/api/v1/events/${publishedEventId}`);
+    const eventBody = (await eventRes.json()) as { event: { availableTickets: number } };
+    assert.equal(eventBody.event.availableTickets, 7);
+  });
+
+  it('retrieves customer bookings and enforces booking ownership', async () => {
+    const listRes = await fetch(`${baseUrl}/api/v1/bookings`, {
+      headers: { Authorization: `Bearer ${cust1Token}` },
+    });
+    assert.equal(listRes.status, 200);
+    const listBody = (await listRes.json()) as { items: Array<{ id: string }> };
+    assert.equal(listBody.items.some((b) => b.id === bookingId), true);
+
+    const ownRes = await fetch(`${baseUrl}/api/v1/bookings/${bookingId}`, {
+      headers: { Authorization: `Bearer ${cust1Token}` },
+    });
+    assert.equal(ownRes.status, 200);
+
+    const otherRes = await fetch(`${baseUrl}/api/v1/bookings/${bookingId}`, {
+      headers: { Authorization: `Bearer ${cust2Token}` },
+    });
+    assert.equal(otherRes.status, 403);
+  });
+});

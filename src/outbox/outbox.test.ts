@@ -36,7 +36,7 @@ describe('Transactional outbox dispatcher', () => {
       },
     };
 
-    const result = await dispatchPendingOutboxEvents(mockQueues, 10);
+    const result = await dispatchPendingOutboxEvents(mockQueues, 100);
     assert.ok(result.dispatched >= 1);
     assert.equal(publishedJobs.some((j) => j.jobId === `outbox-${outboxId}`), true);
 

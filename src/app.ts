@@ -10,6 +10,7 @@ import {
   createBookingsRouter,
   createEventBookingsRouter,
 } from './modules/bookings/bookings.routes.js';
+import { EventCache } from './modules/events/events.cache.js';
 import { createEventsRouter } from './modules/events/events.routes.js';
 
 declare module 'express-serve-static-core' {
@@ -18,7 +19,10 @@ declare module 'express-serve-static-core' {
   }
 }
 
-export function createApp(env: Env = parseEnv(process.env)): Express {
+export function createApp(
+  env: Env = parseEnv(process.env),
+  deps?: { eventCache?: EventCache }
+): Express {
   const app = express();
 
   // Request ID correlation
@@ -66,7 +70,7 @@ export function createApp(env: Env = parseEnv(process.env)): Express {
 
   apiV1.use('/auth', createAuthRouter(env));
   apiV1.use('/events/:id/bookings', createEventBookingsRouter(env));
-  apiV1.use('/events', createEventsRouter(env));
+  apiV1.use('/events', createEventsRouter(env, deps?.eventCache));
   apiV1.use('/bookings', createBookingsRouter(env));
 
   app.use('/api/v1', apiV1);

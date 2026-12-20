@@ -1,5 +1,6 @@
 import { AppError } from '../../errors/AppError.js';
 import { AuthenticatedUser } from '../auth/auth.middleware.js';
+import { EventCache } from './events.cache.js';
 import {
   cancelEventWithLock,
   findEventById,
@@ -25,14 +26,36 @@ export function listOrganizerEvents(
   return findOrganizerEvents(organizerId, query);
 }
 
-export function listPublishedEvents(query: ListEventsQuery): Promise<PaginatedEvents> {
-  return findPublishedEvents(query);
+export async function listPublishedEvents(
+  query: ListEventsQuery,
+  cache?: EventCache
+): Promise<PaginatedEvents> {
+  if (cache) {
+    const cached = await cache.getPublishedList(query);
+    if (cached) {
+      return cached;
+    }
+  }
+
+  const result = await findPublishedEvents(query);
+  if (cache) {
+    await cache.setPublishedList(query, result);
+  }
+  return result;
 }
 
 export async function getEventById(
   id: string,
-  requester?: AuthenticatedUser
+  requester?: AuthenticatedUser,
+  cache?: EventCache
 ): Promise<EventRecord> {
+  if (cache) {
+    const cached = await cache.getEventDetail(id);
+    if (cached) {
+      return cached;
+    }
+  }
+
   const event = await findEventById(id);
   if (!event) {
     throw new AppError(404, 'NOT_FOUND', 'Event not found');
@@ -43,22 +66,34 @@ export async function getEventById(
     if (!isOwner) {
       throw new AppError(404, 'NOT_FOUND', 'Event not found');
     }
+  } else if (cache) {
+    await cache.setEventDetail(event);
   }
 
   return event;
 }
 
-export function updateEvent(
+export async function updateEvent(
   eventId: string,
   organizerId: string,
-  input: UpdateEventInput
+  input: UpdateEventInput,
+  cache?: EventCache
 ): Promise<EventRecord> {
-  return updateEventWithLock(eventId, organizerId, input);
+  const updated = await updateEventWithLock(eventId, organizerId, input);
+  if (cache) {
+    await cache.invalidateEvent(eventId);
+  }
+  return updated;
 }
 
-export function cancelEvent(
+export async function cancelEvent(
   eventId: string,
-  organizerId: string
+  organizerId: string,
+  cache?: EventCache
 ): Promise<{ event: EventRecord; cancelledBookingsCount: number }> {
-  return cancelEventWithLock(eventId, organizerId);
+  const result = await cancelEventWithLock(eventId, organizerId);
+  if (cache) {
+    await cache.invalidateEvent(eventId);
+  }
+  return result;
 }

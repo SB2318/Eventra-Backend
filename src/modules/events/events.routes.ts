@@ -4,13 +4,11 @@ import { asyncHandler } from '../../middleware/asyncHandler.js';
 import { validate } from '../../middleware/validate.js';
 import { uuidParamSchema } from '../../validation/common.js';
 import { authenticate, requireRole } from '../auth/auth.middleware.js';
+import { EventCache } from './events.cache.js';
 import {
-  cancelEventController,
   createEventController,
-  getEventByIdController,
+  createEventsControllers,
   listOrganizerEventsController,
-  listPublishedEventsController,
-  updateEventController,
 } from './events.controller.js';
 import {
   createEventBodySchema,
@@ -30,8 +28,14 @@ function optionalAuthenticate(env: Env) {
   };
 }
 
-export function createEventsRouter(env: Env): Router {
+export function createEventsRouter(env: Env, cache?: EventCache): Router {
   const router = Router();
+  const {
+    listPublishedEventsController,
+    getEventByIdController,
+    updateEventController,
+    cancelEventController,
+  } = createEventsControllers(cache);
 
   router.post(
     '/',
